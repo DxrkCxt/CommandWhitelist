@@ -1,14 +1,16 @@
 package eu.endermite.commandwhitelist.common;
 
 import io.github.thatsmusic99.configurationmaster.api.ConfigFile;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
@@ -17,73 +19,65 @@ public class CommandUtil {
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     /**
-     * Filters blocked command suggestions from provided collection of strings
+     * Removes suggestions blocked by a subcommand of a group available to the user: a blocked
+     * "warp vip" removes the suggestion "vip" once the buffer's leading tokens are "warp",
+     * normalized like {@link #tokenizeCommand(String)} (case, repeated spaces, namespace).
+     * <p>
+     * Runs on every tab-complete request, i.e. on every keystroke. It therefore matches against the
+     * precomputed {@link CWGroup#getSubCommandTokens()}, only asks for a group's permission once one
+     * of its subcommands would actually remove a suggestion, and copies the list only when it does.
      *
-     * @param buffer             Command buffer
-     * @param suggestions        Full suggestions list
-     * @param blockedSubCommands Subcommands to filter out
-     * @return Filtered list of suggestions
+     * @param groupList     the currently active groups, see {@link ConfigCache#getGroupList()}
+     * @param buffer        tab-complete buffer (with or without leading slash)
+     * @param suggestions   suggestions for the buffer, never mutated
+     * @param hasPermission tests whether the user holds a given permission node
+     * @return {@code suggestions} itself if nothing was removed, otherwise a filtered copy
      */
-    public static List<String> filterSuggestions(String buffer, Collection<String> suggestions, Collection<String> blockedSubCommands) {
-        if (suggestions.isEmpty() || blockedSubCommands.isEmpty())
-            return suggestions instanceof List ? (List<String>) suggestions : new ArrayList<>(suggestions);
-        String normalizedBuffer = normalizeForPrefixMatch(buffer);
-        List<String> suggestionsList = new ArrayList<>(suggestions);
-        for (String s : blockedSubCommands) {
-            String normalizedSubCommand = normalizeForPrefixMatch(s);
-            String scommand = cutLastArgument(normalizedSubCommand);
-            if (normalizedBuffer.startsWith(scommand)) {
-                String slast = getLastArgument(normalizedSubCommand);
-                suggestionsList.removeIf(suggestion -> suggestion.equalsIgnoreCase(slast));
+    public static List<String> filterSuggestions(Map<String, CWGroup> groupList, String buffer, List<String> suggestions, Predicate<String> hasPermission) {
+        if (suggestions.isEmpty()) return suggestions;
+        String[] bufferTokens = null;
+        int typedTokens = 0;
+        List<String> filtered = suggestions;
+        for (Map.Entry<String, CWGroup> group : groupList.entrySet()) {
+            List<String[]> groupSubCommands = group.getValue().getSubCommandTokens();
+            if (groupSubCommands.isEmpty()) continue;
+            if (bufferTokens == null) {
+                bufferTokens = tokenizeCommand(buffer);
+                // the token under the cursor is still being typed, so it can't be part of a matched prefix
+                typedTokens = endsWithWhitespace(buffer) ? bufferTokens.length : bufferTokens.length - 1;
+            }
+            boolean groupApplies = false;
+            for (String[] subTokens : groupSubCommands) {
+                int last = subTokens.length - 1;
+                if (last > typedTokens || !prefixEquals(bufferTokens, subTokens, last) || !containsIgnoreCase(filtered, subTokens[last]))
+                    continue;
+                if (!groupApplies) {
+                    if (!appliesTo(group, hasPermission)) break;
+                    groupApplies = true;
+                }
+                if (filtered == suggestions)
+                    filtered = new ArrayList<>(suggestions);
+                String blocked = subTokens[last];
+                filtered.removeIf(suggestion -> suggestion.equalsIgnoreCase(blocked));
             }
         }
-        return suggestionsList;
+        return filtered;
     }
 
     /**
-     * Normalizes a command/subcommand string for prefix matching in {@link #filterSuggestions}
-     * the same way {@link #tokenizeCommand} normalizes for exact matching: strips a leading
-     * slash, lowercases, collapses repeated whitespace, and strips a leading "namespace:" from
-     * the label. Unlike {@code tokenizeCommand}, this preserves a meaningful trailing space
-     * (signaling "the player has moved on to the next argument") instead of trimming it away.
+     * The whitelist label a tab-complete request asks argument suggestions for, normalized exactly
+     * like on the command execution path ({@link #getCommandLabel(String)}, lowercased), so that
+     * tab-complete never exposes arguments of a command the player isn't allowed to run.
      *
-     * @param command command string (with or without leading slash)
-     * @return normalized string, safe to use with {@link String#startsWith(String)}
+     * @param buffer tab-complete buffer as sent by the client
+     * @return lowercase label, or null if the buffer is not an argument completion of a slash command
+     * (no leading slash, label still being typed, or empty label)
      */
-    private static String normalizeForPrefixMatch(String command) {
-        String result = command.startsWith("/") ? command.substring(1) : command;
-        boolean trailingSpace = result.endsWith(" ");
-        result = WHITESPACE.matcher(result.trim()).replaceAll(" ").toLowerCase(Locale.ROOT);
-        if (trailingSpace && !result.isEmpty())
-            result = result + " ";
-        int space = result.indexOf(' ');
-        String label = space == -1 ? result : result.substring(0, space);
-        int colon = label.indexOf(':');
-        if (colon >= 0)
-            result = label.substring(colon + 1) + (space == -1 ? "" : result.substring(space));
-        return result;
-    }
-
-    /**
-     * @param cmd The command
-     * @return Last argument of the command
-     */
-    public static String getLastArgument(String cmd) {
-        String[] parts = cmd.split(" ");
-        if (parts.length == 0) return "";
-        return parts[parts.length - 1];
-    }
-
-    /**
-     * @param cmd The command
-     * @return Command without the last argument.
-     */
-    public static String cutLastArgument(String cmd) {
-        String[] cmdSplit = cmd.split(" ");
-        StringBuilder cmdBuilder = new StringBuilder();
-        for (int i = 0; i <= cmdSplit.length - 2; i++)
-            cmdBuilder.append(cmdSplit[i]).append(" ");
-        return cmdBuilder.toString();
+    public static @Nullable String getTabCompleteLabel(String buffer) {
+        if (!buffer.startsWith("/") || buffer.indexOf(' ') == -1)
+            return null;
+        String label = getCommandLabel(buffer).toLowerCase(Locale.ROOT);
+        return label.isEmpty() ? null : label;
     }
 
     /**
@@ -154,18 +148,15 @@ public class CommandUtil {
     public static boolean tokensMatch(String[] messageTokens, String[] subTokens) {
         if (subTokens.length == 0 || messageTokens.length < subTokens.length)
             return false;
-        for (int i = 0; i < subTokens.length; i++) {
-            if (!messageTokens[i].equals(subTokens[i]))
-                return false;
-        }
-        return true;
+        return prefixEquals(messageTokens, subTokens, subTokens.length);
     }
 
     /**
      * Allocation-free check whether a user may run the given command label. Shared by all
      * three platforms (Bukkit/Velocity/Waterfall) so the whitelist-check logic, and its
      * normalization requirements, only has to be correct in one place instead of being
-     * copy-pasted per platform.
+     * copy-pasted per platform. Also runs on every tab-complete request, so a group's
+     * permission is only looked up when the group whitelists the label at all.
      *
      * @param groupList     the currently active groups, see {@link ConfigCache#getGroupList()}
      * @param label         normalized (lowercase, namespace-stripped) command label,
@@ -175,17 +166,16 @@ public class CommandUtil {
      */
     public static boolean isCommandAllowed(Map<String, CWGroup> groupList, String label, Predicate<String> hasPermission) {
         for (Map.Entry<String, CWGroup> group : groupList.entrySet()) {
-            if (group.getKey().equalsIgnoreCase("default") || hasPermission.test(group.getValue().getPermission())) {
-                if (group.getValue().getCommands().contains(label))
-                    return true;
-            }
+            if (group.getValue().getCommands().contains(label) && appliesTo(group, hasPermission))
+                return true;
         }
         return false;
     }
 
     /**
      * Allocation-free check whether the given command starts with a subcommand blocked for
-     * the user. Shared by all three platforms, see {@link #isCommandAllowed}.
+     * the user. Shared by all three platforms, see {@link #isCommandAllowed}. A group's
+     * permission is only looked up when one of its subcommands matches.
      *
      * @param groupList     the currently active groups, see {@link ConfigCache#getGroupList()}
      * @param command       command message (with or without leading slash), see {@link #tokenizeCommand(String)}
@@ -196,12 +186,58 @@ public class CommandUtil {
         String[] messageTokens = tokenizeCommand(command);
         if (messageTokens.length == 0) return false;
         for (Map.Entry<String, CWGroup> group : groupList.entrySet()) {
-            if (group.getKey().equalsIgnoreCase("default") || hasPermission.test(group.getValue().getPermission())) {
-                for (String[] subTokens : group.getValue().getSubCommandTokens()) {
-                    if (tokensMatch(messageTokens, subTokens))
+            for (String[] subTokens : group.getValue().getSubCommandTokens()) {
+                if (tokensMatch(messageTokens, subTokens)) {
+                    if (appliesTo(group, hasPermission))
                         return true;
+                    break; // the group's other subcommands need the same permission
                 }
             }
+        }
+        return false;
+    }
+
+    /**
+     * All command labels whitelisted for the user. Meant for filtering a whole command tree
+     * at once (one permission lookup per group); single commands should be checked with the
+     * allocation-free {@link #isCommandAllowed} instead.
+     *
+     * @param groupList     the currently active groups, see {@link ConfigCache#getGroupList()}
+     * @param hasPermission tests whether the user holds a given permission node
+     * @return new mutable set of lowercase command labels
+     */
+    public static Set<String> getAllowedCommands(Map<String, CWGroup> groupList, Predicate<String> hasPermission) {
+        Set<String> commands = new HashSet<>();
+        for (Map.Entry<String, CWGroup> group : groupList.entrySet()) {
+            if (appliesTo(group, hasPermission))
+                commands.addAll(group.getValue().getCommands());
+        }
+        return commands;
+    }
+
+    /**
+     * The "default" group applies to everyone, every other group requires its permission node.
+     */
+    private static boolean appliesTo(Map.Entry<String, CWGroup> group, Predicate<String> hasPermission) {
+        return group.getKey().equalsIgnoreCase("default") || hasPermission.test(group.getValue().getPermission());
+    }
+
+    private static boolean prefixEquals(String[] tokens, String[] prefix, int length) {
+        for (int i = 0; i < length; i++) {
+            if (!tokens[i].equals(prefix[i]))
+                return false;
+        }
+        return true;
+    }
+
+    private static boolean endsWithWhitespace(String string) {
+        return !string.isEmpty() && Character.isWhitespace(string.charAt(string.length() - 1));
+    }
+
+    private static boolean containsIgnoreCase(List<String> strings, String value) {
+        for (String string : strings) {
+            if (string.equalsIgnoreCase(value))
+                return true;
         }
         return false;
     }

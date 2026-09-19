@@ -13,7 +13,6 @@ import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
-import eu.endermite.commandwhitelist.common.CWGroup;
 import eu.endermite.commandwhitelist.common.CWPermission;
 import eu.endermite.commandwhitelist.common.CommandUtil;
 import eu.endermite.commandwhitelist.common.ConfigCache;
@@ -78,7 +77,7 @@ public class CommandWhitelistVelocity {
     public void onUserCommandSendEvent(PlayerAvailableCommandsEvent event) {
         Player player = event.getPlayer();
         if (player.hasPermission(CWPermission.BYPASS.permission())) return;
-        HashSet<String> allowedCommands = getCommands(player);
+        Set<String> allowedCommands = getCommands(player);
         event.getRootNode().getChildren().removeIf((commandNode) ->
                 server.getCommandManager().hasCommand(commandNode.getName())
                         && !allowedCommands.contains(commandNode.getName().toLowerCase(Locale.ROOT))
@@ -117,18 +116,14 @@ public class CommandWhitelistVelocity {
         if (player.hasPermission(CWPermission.BYPASS.permission())) return;
         String buffer = event.getPartialMessage();
 
-        if (event.getSuggestions().isEmpty()) return;
+        List<String> suggestions = event.getSuggestions();
+        if (suggestions.isEmpty()) return;
         if (!configCache.hasSubCommands) return;
 
-        List<String> newSuggestions = CommandUtil.filterSuggestions(
-                buffer,
-                event.getSuggestions(),
-                getSuggestions(player)
-        );
-
-        if (newSuggestions != event.getSuggestions()) {
-            event.getSuggestions().clear();
-            event.getSuggestions().addAll(newSuggestions);
+        List<String> filtered = CommandUtil.filterSuggestions(configCache.getGroupList(), buffer, suggestions, player::hasPermission);
+        if (filtered != suggestions) {
+            suggestions.clear();
+            suggestions.addAll(filtered);
         }
     }
 
@@ -137,36 +132,13 @@ public class CommandWhitelistVelocity {
     }
 
     /**
+     * Builds a new set on every call, use {@link #isCommandAllowed} to check a single command.
+     *
      * @param player Velocity Player
      * @return commands available to the player
      */
-    public HashSet<String> getCommands(Player player) {
-        HashMap<String, CWGroup> groups = configCache.getGroupList();
-        HashSet<String> commandList = new HashSet<>();
-        for (Map.Entry<String, CWGroup> s : groups.entrySet()) {
-            CWGroup group = s.getValue();
-            if (s.getKey().equalsIgnoreCase("default"))
-                commandList.addAll(group.getCommands());
-            else if (player.hasPermission(group.getPermission()))
-                commandList.addAll(group.getCommands());
-        }
-        return commandList;
-    }
-
-    /**
-     * @param player Velocity Player
-     * @return subcommands unavailable for the player
-     */
-    public HashSet<String> getSuggestions(Player player) {
-        HashSet<String> suggestionList = new HashSet<>();
-        HashMap<String, CWGroup> groups = configCache.getGroupList();
-        for (Map.Entry<String, CWGroup> s : groups.entrySet()) {
-            if (s.getKey().equalsIgnoreCase("default"))
-                suggestionList.addAll(s.getValue().getSubCommands());
-            if (!player.hasPermission(s.getValue().getPermission())) continue;
-            suggestionList.addAll(s.getValue().getSubCommands());
-        }
-        return suggestionList;
+    public Set<String> getCommands(Player player) {
+        return CommandUtil.getAllowedCommands(configCache.getGroupList(), player::hasPermission);
     }
 
     /**

@@ -94,35 +94,23 @@ public class CommandWhitelistBukkit extends JavaPlugin {
     }
 
     /**
+     * Builds a new set on every call, use {@link #isCommandAllowed} to check a single command.
+     *
      * @param player Bukkit Player
      * @return commands available to the player
      */
-    public static HashSet<String> getCommands(org.bukkit.entity.Player player) {
-        HashSet<String> commandList = new HashSet<>();
-        HashMap<String, CWGroup> groups = configCache.getGroupList();
-        for (Map.Entry<String, CWGroup> s : groups.entrySet()) {
-            if (s.getKey().equalsIgnoreCase("default"))
-                commandList.addAll(s.getValue().getCommands());
-            else if (player.hasPermission(s.getValue().getPermission()))
-                commandList.addAll(s.getValue().getCommands());
-        }
-        return commandList;
+    public static Set<String> getCommands(Player player) {
+        return CommandUtil.getAllowedCommands(configCache.getGroupList(), player::hasPermission);
     }
 
     /**
-     * @param player Bukkit Player
-     * @return subcommands unavailable for the player
+     * @param player      Bukkit Player
+     * @param buffer      tab-complete buffer
+     * @param suggestions suggestions for the buffer, not mutated
+     * @return {@code suggestions} itself if no subcommand blocked for the player applies, otherwise a filtered copy
      */
-    public static HashSet<String> getSuggestions(Player player) {
-        HashSet<String> suggestionList = new HashSet<>();
-        HashMap<String, CWGroup> groups = configCache.getGroupList();
-        for (Map.Entry<String, CWGroup> s : groups.entrySet()) {
-            if (s.getKey().equalsIgnoreCase("default"))
-                suggestionList.addAll(s.getValue().getSubCommands());
-            if (!player.hasPermission(s.getValue().getPermission())) continue;
-            suggestionList.addAll(s.getValue().getSubCommands());
-        }
-        return suggestionList;
+    public static List<String> filterSuggestions(Player player, String buffer, List<String> suggestions) {
+        return CommandUtil.filterSuggestions(configCache.getGroupList(), buffer, suggestions, player::hasPermission);
     }
 
     /**

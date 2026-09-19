@@ -76,35 +76,20 @@ public final class CommandWhitelistWaterfall extends Plugin {
     }
 
     /**
+     * Builds a new set on every call, use {@link #isCommandAllowed} to check a single command.
+     *
      * @param player Bungee Player
      * @return commands available to the player
      */
-    public static HashSet<String> getCommands(ProxiedPlayer player) {
-        HashSet<String> commandList = new HashSet<>();
-        HashMap<String, CWGroup> groups = configCache.getGroupList();
-        for (Map.Entry<String, CWGroup> s : groups.entrySet()) {
-            if (s.getKey().equalsIgnoreCase("default"))
-                commandList.addAll(s.getValue().getCommands());
-            else if (player.hasPermission(s.getValue().getPermission()))
-                commandList.addAll(s.getValue().getCommands());
-        }
-        return commandList;
+    public static Set<String> getCommands(ProxiedPlayer player) {
+        return CommandUtil.getAllowedCommands(configCache.getGroupList(), player::hasPermission);
     }
 
     /**
-     * @param player Bungee Player
-     * @return subcommands unavailable for the player
+     * @return {@code suggestions} itself if no subcommand blocked for the player applies, otherwise a filtered copy
      */
-    public static HashSet<String> getSuggestions(ProxiedPlayer player) {
-        HashMap<String, CWGroup> groups = configCache.getGroupList();
-        HashSet<String> suggestionList = new HashSet<>();
-        for (Map.Entry<String, CWGroup> s : groups.entrySet()) {
-            if (s.getKey().equalsIgnoreCase("default"))
-                suggestionList.addAll(s.getValue().getSubCommands());
-            if (!player.hasPermission(s.getValue().getPermission())) continue;
-            suggestionList.addAll(s.getValue().getSubCommands());
-        }
-        return suggestionList;
+    public static List<String> filterSuggestions(ProxiedPlayer player, String cursor, List<String> suggestions) {
+        return CommandUtil.filterSuggestions(configCache.getGroupList(), cursor, suggestions, player::hasPermission);
     }
 
     /**

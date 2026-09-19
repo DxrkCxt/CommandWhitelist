@@ -6,11 +6,15 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -111,7 +115,7 @@ class CommandUtilTest {
     @Test
     void filterRemovesBlockedSuggestion() {
         List<String> suggestions = new ArrayList<>(Arrays.asList("vip", "home", "spawn"));
-        List<String> result = CommandUtil.filterSuggestions("/warp ", suggestions, List.of("warp vip"));
+        List<String> result = filter("/warp ", suggestions, "warp vip");
         assertEquals(Arrays.asList("home", "spawn"), result);
         // input list is not mutated when filtering happens
         assertEquals(Arrays.asList("vip", "home", "spawn"), suggestions);
@@ -120,30 +124,28 @@ class CommandUtilTest {
     @Test
     void filterReturnsInputWhenNothingToFilter() {
         List<String> suggestions = new ArrayList<>(Arrays.asList("vip", "home"));
-        List<String> result = CommandUtil.filterSuggestions("/warp ", suggestions, List.of());
-        // no copy is allocated when the blocked set is empty
-        assertSame(suggestions, result);
+        // no copy is allocated when there are no blocked subcommands...
+        assertSame(suggestions, filter("/warp ", suggestions));
+        // ...or when none of them applies to the buffer / suggestions
+        assertSame(suggestions, filter("/warp ", suggestions, "warp admin", "home vip"));
     }
 
     @Test
     void filterIgnoresCaseOfBufferAndBlockedSubCommand() {
         List<String> suggestions = new ArrayList<>(Arrays.asList("vip", "home"));
-        List<String> result = CommandUtil.filterSuggestions("/WARP ", suggestions, List.of("Warp VIP"));
-        assertEquals(List.of("home"), result);
+        assertEquals(List.of("home"), filter("/WARP ", suggestions, "Warp VIP"));
     }
 
     @Test
     void filterCollapsesRepeatedSpacesInBuffer() {
         List<String> suggestions = new ArrayList<>(Arrays.asList("vip", "home"));
-        List<String> result = CommandUtil.filterSuggestions("/warp   ", suggestions, List.of("warp vip"));
-        assertEquals(List.of("home"), result);
+        assertEquals(List.of("home"), filter("/warp   ", suggestions, "warp vip"));
     }
 
     @Test
     void filterStripsNamespaceFromBuffer() {
         List<String> suggestions = new ArrayList<>(Arrays.asList("vip", "home"));
-        List<String> result = CommandUtil.filterSuggestions("/essentials:warp ", suggestions, List.of("warp vip"));
-        assertEquals(List.of("home"), result);
+        assertEquals(List.of("home"), filter("/essentials:warp ", suggestions, "warp vip"));
     }
 
     @Test
@@ -151,8 +153,97 @@ class CommandUtilTest {
         // the blocked "last argument" is matched case-insensitively against the actual
         // server-supplied suggestion strings too, not just exact-case List.remove
         List<String> suggestions = new ArrayList<>(Arrays.asList("VIP", "home"));
-        List<String> result = CommandUtil.filterSuggestions("/warp ", suggestions, List.of("warp vip"));
-        assertEquals(List.of("home"), result);
+        assertEquals(List.of("home"), filter("/warp ", suggestions, "warp vip"));
+    }
+
+    @Test
+    void filterAppliesWhileTypingTheBlockedArgument() {
+        List<String> suggestions = new ArrayList<>(Arrays.asList("vip", "vault"));
+        assertEquals(List.of("vault"), filter("/warp v", suggestions, "warp vip"));
+    }
+
+    @Test
+    void filterWaitsUntilThePrefixIsFullyTyped() {
+        List<String> suggestions = new ArrayList<>(Arrays.asList("vip", "admin"));
+        // still typing the label: "vip" is not an argument of "warp" yet
+        assertSame(suggestions, filter("/warp", suggestions, "warp vip"));
+        // only the first token of a 3-token subcommand is typed
+        assertSame(suggestions, filter("/lp ", suggestions, "lp user admin"));
+        assertSame(suggestions, filter("/lp user", suggestions, "lp user admin"));
+        assertEquals(List.of("vip"), filter("/lp user ", suggestions, "lp user admin"));
+    }
+
+    @Test
+    void filterDoesNotApplyToAnotherLabelSharingThePrefix() {
+        List<String> suggestions = new ArrayList<>(Arrays.asList("vip", "home"));
+        assertSame(suggestions, filter("/warpx ", suggestions, "warp vip"));
+    }
+
+    @Test
+    void filterAppliesNonDefaultGroupOnlyWithPermission() {
+        Map<String, CWGroup> groups = new LinkedHashMap<>();
+        CWGroup restricted = new CWGroup("restricted", List.of(), List.of("warp vip"), "");
+        groups.put("restricted", restricted);
+        List<String> suggestions = new ArrayList<>(Arrays.asList("vip", "home"));
+        assertSame(suggestions, CommandUtil.filterSuggestions(groups, "/warp ", suggestions, permission -> false));
+        assertEquals(List.of("home"),
+                CommandUtil.filterSuggestions(groups, "/warp ", suggestions, restricted.getPermission()::equals));
+    }
+
+    @Test
+    void filterQueriesPermissionsOnlyWhenSomethingWouldBeRemoved() {
+        // every keystroke triggers a tab-complete request: groups whose subcommands don't
+        // apply to the buffer must not cost a permission lookup
+        Map<String, CWGroup> groups = new LinkedHashMap<>();
+        groups.put("restricted", new CWGroup("restricted", List.of(), List.of("warp vip"), ""));
+        List<String> queried = new ArrayList<>();
+        Predicate<String> hasPermission = permission -> queried.add(permission) && false;
+        CommandUtil.filterSuggestions(groups, "/home ", new ArrayList<>(List.of("vip")), hasPermission);
+        CommandUtil.filterSuggestions(groups, "/warp ", new ArrayList<>(List.of("home")), hasPermission);
+        assertEquals(List.of(), queried);
+    }
+
+    private static List<String> filter(String buffer, List<String> suggestions, String... blockedSubCommands) {
+        Map<String, CWGroup> groups = new LinkedHashMap<>();
+        groups.put("default", new CWGroup("default", List.of(), List.of(blockedSubCommands), ""));
+        return CommandUtil.filterSuggestions(groups, buffer, suggestions, permission -> false);
+    }
+
+    // --- getTabCompleteLabel: the whitelist check for argument tab-completion ---
+
+    @Test
+    void tabCompleteLabelOfArgumentCompletion() {
+        assertEquals("warp", CommandUtil.getTabCompleteLabel("/warp "));
+        assertEquals("warp", CommandUtil.getTabCompleteLabel("/warp vi"));
+        assertEquals("warp", CommandUtil.getTabCompleteLabel("/warp vip "));
+    }
+
+    @Test
+    void tabCompleteLabelIsNormalizedLikeTheExecutionPath() {
+        // must agree with PlayerCommandPreProcessListener / BungeeChatEventListener, otherwise
+        // tab-complete would expose (or hide) arguments of commands the player can(not) run
+        for (String buffer : List.of("/Warp vip", "/essentials:warp vip", "/Essentials:WARP ")) {
+            assertEquals(CommandUtil.getCommandLabel(buffer).toLowerCase(Locale.ROOT), CommandUtil.getTabCompleteLabel(buffer), buffer);
+            assertEquals("warp", CommandUtil.getTabCompleteLabel(buffer), buffer);
+        }
+    }
+
+    @Test
+    void tabCompleteLabelIsNullWhileTypingTheLabel() {
+        assertNull(CommandUtil.getTabCompleteLabel("/warp"));
+        assertNull(CommandUtil.getTabCompleteLabel("/"));
+    }
+
+    @Test
+    void tabCompleteLabelIsNullWithoutSlash() {
+        assertNull(CommandUtil.getTabCompleteLabel("warp vip"));
+        assertNull(CommandUtil.getTabCompleteLabel(""));
+    }
+
+    @Test
+    void tabCompleteLabelIsNullForEmptyLabel() {
+        assertNull(CommandUtil.getTabCompleteLabel("/ warp"));
+        assertNull(CommandUtil.getTabCompleteLabel("/essentials: warp"));
     }
 
     // --- isCommandAllowed / isSubCommandBlocked: shared across Bukkit/Velocity/Waterfall,
@@ -195,5 +286,43 @@ class CommandUtilTest {
         groups.put("vip", vip);
         assertFalse(CommandUtil.isSubCommandBlocked(groups, "/warp vip", permission -> false));
         assertTrue(CommandUtil.isSubCommandBlocked(groups, "/warp vip", vip.getPermission()::equals));
+    }
+
+    @Test
+    void commandAllowedQueriesPermissionOnlyOfGroupsWhitelistingTheLabel() {
+        // runs on every tab-complete request: a permission lookup per configured group is wasted
+        // work when the group doesn't whitelist the command anyway
+        Map<String, CWGroup> groups = new LinkedHashMap<>();
+        groups.put("admin", new CWGroup("admin", List.of("ban"), List.of(), ""));
+        CWGroup vip = new CWGroup("vip", List.of("fly"), List.of(), "");
+        groups.put("vip", vip);
+        List<String> queried = new ArrayList<>();
+        assertTrue(CommandUtil.isCommandAllowed(groups, "fly", permission -> queried.add(permission)));
+        assertEquals(List.of(vip.getPermission()), queried);
+    }
+
+    @Test
+    void subCommandBlockedQueriesPermissionOnlyWhenASubCommandMatches() {
+        Map<String, CWGroup> groups = new LinkedHashMap<>();
+        CWGroup vip = new CWGroup("vip", List.of(), List.of("warp vip"), "");
+        groups.put("vip", vip);
+        List<String> queried = new ArrayList<>();
+        assertFalse(CommandUtil.isSubCommandBlocked(groups, "/home vip", permission -> queried.add(permission)));
+        assertEquals(List.of(), queried);
+        assertTrue(CommandUtil.isSubCommandBlocked(groups, "/warp vip", permission -> queried.add(permission)));
+        assertEquals(List.of(vip.getPermission()), queried);
+    }
+
+    // --- getAllowedCommands: the command set sent to the client's command tree ---
+
+    @Test
+    void allowedCommandsUnionOfDefaultAndPermittedGroups() {
+        Map<String, CWGroup> groups = new LinkedHashMap<>();
+        groups.put("default", new CWGroup("default", List.of("spawn", "Warp"), List.of(), ""));
+        CWGroup vip = new CWGroup("vip", List.of("fly", "spawn"), List.of(), "");
+        groups.put("vip", vip);
+        groups.put("admin", new CWGroup("admin", List.of("ban"), List.of(), ""));
+        assertEquals(Set.of("spawn", "warp"), CommandUtil.getAllowedCommands(groups, permission -> false));
+        assertEquals(Set.of("spawn", "warp", "fly"), CommandUtil.getAllowedCommands(groups, vip.getPermission()::equals));
     }
 }
