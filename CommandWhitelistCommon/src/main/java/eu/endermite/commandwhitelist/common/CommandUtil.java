@@ -81,21 +81,19 @@ public class CommandUtil {
     }
 
     /**
-     * Strips a leading slash and namespace (e.g. "essentials:") the same way
-     * {@link #tokenizeCommand(String)} does, so this and the block-path tokenizer
-     * agree on what "the command label" is for the same input.
+     * Command label for the whitelist (allow-path) check. Keeps a namespace (e.g. "essentials:"):
+     * "/other:warp" runs a different plugin's command than "/warp", so whitelisting "warp" must
+     * not allow it. The subcommand blacklist (block-path) deliberately strips the namespace
+     * instead, see {@link #tokenizeCommand(String)}. Both directions fail closed.
      *
      * @param cmd The command
-     * @return Command label
+     * @return Command label without the leading slash
      */
     public static String getCommandLabel(String cmd) {
         int space = cmd.indexOf(' ');
         String label = space == -1 ? cmd : cmd.substring(0, space);
         if (label.startsWith("/"))
             label = label.substring(1);
-        int colon = label.indexOf(':');
-        if (colon >= 0)
-            label = label.substring(colon + 1);
         return label;
     }
 
@@ -159,7 +157,7 @@ public class CommandUtil {
      * permission is only looked up when the group whitelists the label at all.
      *
      * @param groupList     the currently active groups, see {@link ConfigCache#getGroupList()}
-     * @param label         normalized (lowercase, namespace-stripped) command label,
+     * @param label         lowercase command label including its namespace, if any,
      *                      see {@link #getCommandLabel(String)}
      * @param hasPermission tests whether the user holds a given permission node
      * @return true if any group available to the user whitelists the command

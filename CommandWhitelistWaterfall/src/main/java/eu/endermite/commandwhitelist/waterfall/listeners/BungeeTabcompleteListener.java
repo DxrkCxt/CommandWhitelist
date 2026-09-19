@@ -20,7 +20,10 @@ public class BungeeTabcompleteListener implements Listener {
 
         String cursor = event.getCursor();
         String label = CommandUtil.getTabCompleteLabel(cursor);
-        if (label != null && !CommandWhitelistWaterfall.isCommandAllowed(player, label) && isProxyCommand(cursor, player)) {
+        // Same lookup as ChatEvent#isProxyCommand: only proxy commands are checked here,
+        // everything else is forwarded to the backend server and checked there
+        if (label != null && !CommandWhitelistWaterfall.isCommandAllowed(player, label)
+                && ProxyServer.getInstance().getPluginManager().isExecutableCommand(label, player)) {
             event.setCancelled(true);
             return;
         }
@@ -33,17 +36,6 @@ public class BungeeTabcompleteListener implements Listener {
             suggestions.clear();
             suggestions.addAll(filtered);
         }
-    }
-
-    /**
-     * Same lookup as {@link net.md_5.bungee.api.event.ChatEvent#isProxyCommand()}: only proxy commands
-     * are checked here, everything else is forwarded to the backend server and checked there.
-     *
-     * @param cursor tab-complete cursor, known to start with "/" and contain a space
-     */
-    private static boolean isProxyCommand(String cursor, ProxiedPlayer player) {
-        String commandName = cursor.substring(1, cursor.indexOf(' '));
-        return ProxyServer.getInstance().getPluginManager().isExecutableCommand(commandName, player);
     }
 
 }

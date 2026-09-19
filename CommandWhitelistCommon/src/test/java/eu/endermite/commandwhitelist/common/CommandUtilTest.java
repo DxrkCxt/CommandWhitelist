@@ -102,12 +102,36 @@ class CommandUtilTest {
     }
 
     @Test
-    void commandLabelStripsNamespace() {
-        // must match tokenizeCommand's namespace-stripping, since both feed the same
-        // whitelist lookup (allow-path vs. block-path) against the same lowercase-only set
-        assertEquals("warp", CommandUtil.getCommandLabel("essentials:warp"));
-        assertEquals("help", CommandUtil.getCommandLabel("minecraft:help"));
-        assertEquals("warp", CommandUtil.getCommandLabel("/essentials:warp vip"));
+    void commandLabelKeepsNamespace() {
+        // allow-path: "/other:warp" runs a different plugin's command than "/warp", so the
+        // namespace is part of the label (unlike tokenizeCommand's block-path normalization)
+        assertEquals("essentials:warp", CommandUtil.getCommandLabel("essentials:warp"));
+        assertEquals("minecraft:help", CommandUtil.getCommandLabel("minecraft:help"));
+        assertEquals("essentials:warp", CommandUtil.getCommandLabel("/essentials:warp vip"));
+    }
+
+    @Test
+    void namespacedCommandNeedsItsOwnWhitelistEntry() {
+        Map<String, CWGroup> groups = new LinkedHashMap<>();
+        groups.put("default", new CWGroup("default", List.of("warp", "Minecraft:Help"), List.of(), ""));
+        assertFalse(CommandUtil.isCommandAllowed(groups, label("/essentials:warp vip"), permission -> false));
+        assertFalse(CommandUtil.isCommandAllowed(groups, label("/help"), permission -> false));
+        assertTrue(CommandUtil.isCommandAllowed(groups, label("/warp vip"), permission -> false));
+        assertTrue(CommandUtil.isCommandAllowed(groups, label("/MINECRAFT:help"), permission -> false));
+    }
+
+    @Test
+    void blockedSubCommandStillAppliesToNamespacedCommand() {
+        // block-path stays namespace-insensitive, even for an explicitly whitelisted namespaced label
+        Map<String, CWGroup> groups = new LinkedHashMap<>();
+        groups.put("default", new CWGroup("default", List.of("essentials:warp"), List.of("warp vip"), ""));
+        assertTrue(CommandUtil.isCommandAllowed(groups, label("/essentials:warp vip"), permission -> false));
+        assertTrue(CommandUtil.isSubCommandBlocked(groups, "/essentials:warp vip", permission -> false));
+    }
+
+    /** Label as the execution listeners compute it. */
+    private static String label(String message) {
+        return CommandUtil.getCommandLabel(message).toLowerCase(Locale.ROOT);
     }
 
     // --- filterSuggestions (PERF-002) ---
@@ -222,10 +246,10 @@ class CommandUtilTest {
     void tabCompleteLabelIsNormalizedLikeTheExecutionPath() {
         // must agree with PlayerCommandPreProcessListener / BungeeChatEventListener, otherwise
         // tab-complete would expose (or hide) arguments of commands the player can(not) run
-        for (String buffer : List.of("/Warp vip", "/essentials:warp vip", "/Essentials:WARP ")) {
-            assertEquals(CommandUtil.getCommandLabel(buffer).toLowerCase(Locale.ROOT), CommandUtil.getTabCompleteLabel(buffer), buffer);
-            assertEquals("warp", CommandUtil.getTabCompleteLabel(buffer), buffer);
-        }
+        for (String buffer : List.of("/Warp vip", "/essentials:warp vip", "/Essentials:WARP "))
+            assertEquals(label(buffer), CommandUtil.getTabCompleteLabel(buffer), buffer);
+        assertEquals("warp", CommandUtil.getTabCompleteLabel("/Warp vip"));
+        assertEquals("essentials:warp", CommandUtil.getTabCompleteLabel("/Essentials:WARP "));
     }
 
     @Test
@@ -243,7 +267,6 @@ class CommandUtilTest {
     @Test
     void tabCompleteLabelIsNullForEmptyLabel() {
         assertNull(CommandUtil.getTabCompleteLabel("/ warp"));
-        assertNull(CommandUtil.getTabCompleteLabel("/essentials: warp"));
     }
 
     // --- isCommandAllowed / isSubCommandBlocked: shared across Bukkit/Velocity/Waterfall,
