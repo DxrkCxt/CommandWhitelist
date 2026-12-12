@@ -26,13 +26,13 @@ public class AsyncTabCompleteBlockerListener implements Listener {
             event.setCancelled(true);
             return;
         }
-        if (event.getCompletions().isEmpty()) return;
         if (!CommandWhitelistBukkit.getConfigCache().hasSubCommands) return;
-        List<String> completions = event.getCompletions();
-        List<String> filtered = CommandWhitelistBukkit.filterSuggestions(player, buffer, completions);
-        // setCompletions drops completion tooltips, so only replace the list when something was removed
+        List<AsyncTabCompleteEvent.Completion> completions = event.completions();
+        if (completions.isEmpty()) return;
+        List<AsyncTabCompleteEvent.Completion> filtered = CommandWhitelistBukkit.filterCompletions(player, buffer, completions);
+        // Filter rich Completion objects directly so Brigadier tooltips survive filtering
         if (filtered != completions)
-            event.setCompletions(filtered);
+            event.completions(filtered);
     }
 
 }

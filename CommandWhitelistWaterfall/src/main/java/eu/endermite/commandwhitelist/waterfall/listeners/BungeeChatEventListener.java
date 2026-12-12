@@ -5,18 +5,21 @@ import eu.endermite.commandwhitelist.common.CommandUtil;
 import eu.endermite.commandwhitelist.common.ConfigCache;
 import eu.endermite.commandwhitelist.common.commands.CWCommand;
 import eu.endermite.commandwhitelist.waterfall.CommandWhitelistWaterfall;
+import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.platform.bungeecord.BungeeAudiences;
+import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.text.Component;
 import net.md_5.bungee.api.connection.ProxiedPlayer;
 import net.md_5.bungee.api.event.ChatEvent;
 import net.md_5.bungee.api.plugin.Listener;
 import net.md_5.bungee.event.EventHandler;
+import net.md_5.bungee.event.EventPriority;
 
 import java.util.Locale;
 
 public class BungeeChatEventListener implements Listener {
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.LOWEST)
     public void onChatEvent(ChatEvent event) {
         if (event.isCancelled()) return;
         if (!(event.getSender() instanceof ProxiedPlayer)) return;
@@ -37,20 +40,33 @@ public class BungeeChatEventListener implements Listener {
                     command,
                     configCache.prefix + CommandWhitelistWaterfall.getCommandDeniedMessage(label)
             );
-            switch (configCache.messageType) {
-                case CHAT:
-                    audiences.player(player).sendMessage(message);
-                    break;
-                case ACTIONBAR:
-                    audiences.player(player).sendActionBar(message);
-                    break;
-            }
+            sendDeniedFeedback(audiences.player(player), configCache, message);
             return;
         }
 
         if (CommandWhitelistWaterfall.isSubCommandBlocked(player, command)) {
             event.setCancelled(true);
-            audiences.player(player).sendMessage(CWCommand.miniMessage.deserialize(configCache.prefix + configCache.subcommand_denied));
+            Component message = CWCommand.miniMessage.deserialize(configCache.prefix + configCache.subcommand_denied);
+            sendDeniedFeedback(audiences.player(player), configCache, message);
+        }
+    }
+
+    private static void sendDeniedFeedback(Audience audience, ConfigCache configCache, Component message) {
+        switch (configCache.messageType) {
+            case CHAT:
+                audience.sendMessage(message);
+                break;
+            case ACTIONBAR:
+                audience.sendActionBar(message);
+                break;
+            case CHAT_AND_ACTIONBAR:
+                audience.sendMessage(message);
+                audience.sendActionBar(message);
+                break;
+        }
+        Sound sound = configCache.getCommandDeniedSound();
+        if (sound != null) {
+            audience.playSound(sound);
         }
     }
 }

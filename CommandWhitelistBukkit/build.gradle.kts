@@ -8,7 +8,7 @@ dependencies {
     compileOnly("io.papermc.paper:paper-api:1.21.8-R0.1-SNAPSHOT")
 
     implementation(project(":CommandWhitelistCommon"))
-    implementation("net.kyori:adventure-platform-bukkit:4.4.1-SNAPSHOT")
+    implementation("net.kyori:adventure-platform-bukkit:4.4.1")
     implementation("net.kyori:adventure-text-minimessage:4.23.0")
     implementation("org.bstats:bstats-bukkit:3.0.2")
 }

@@ -1,5 +1,6 @@
 package eu.endermite.commandwhitelist.bukkit;
 
+import com.destroystokyo.paper.event.server.AsyncTabCompleteEvent;
 import eu.endermite.commandwhitelist.bukkit.command.BukkitCommandExecutor;
 import eu.endermite.commandwhitelist.bukkit.listeners.AsyncTabCompleteBlockerListener;
 import eu.endermite.commandwhitelist.bukkit.listeners.PlayerCommandPreProcessListener;
@@ -72,13 +73,35 @@ public class CommandWhitelistBukkit extends JavaPlugin {
     public void reloadPluginConfig(CommandSender sender) {
         CompletableFuture.runAsync(() -> {
             reloadPluginConfig();
-            try {
-                for (Player p : Bukkit.getOnlinePlayers()) {
-                    p.updateCommands();
-                }
-            } catch (Exception ignored) {}
+            updateOnlineCommands();
             audiences.sender(sender).sendMessage(CWCommand.miniMessage.deserialize(configCache.prefix + configCache.config_reloaded));
         });
+    }
+
+    /**
+     * Refreshes Brigadier command trees for all online players on the main server thread.
+     * Paper/Leaf 26.x requires {@link Player#updateCommands()} on the main thread.
+     */
+    public static void updateOnlineCommands() {
+        CommandWhitelistBukkit plugin = commandWhitelist;
+        if (plugin == null || !plugin.isEnabled()) return;
+        Runnable refresh = () -> {
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                try {
+                    p.updateCommands();
+                } catch (Exception ignored) {
+                }
+            }
+        };
+        if (Bukkit.isPrimaryThread()) {
+            refresh.run();
+        } else {
+            try {
+                Bukkit.getScheduler().runTask(plugin, refresh);
+            } catch (UnsupportedOperationException ignored) {
+                // Folia: global BukkitScheduler unavailable; player command trees refresh on relog
+            }
+        }
     }
 
     public static CommandWhitelistBukkit getPlugin() {
@@ -111,6 +134,23 @@ public class CommandWhitelistBukkit extends JavaPlugin {
      */
     public static List<String> filterSuggestions(Player player, String buffer, List<String> suggestions) {
         return CommandUtil.filterSuggestions(configCache.getGroupList(), buffer, suggestions, player::hasPermission);
+    }
+
+    /**
+     * Filters Paper rich completions without dropping Brigadier tooltips.
+     */
+    public static List<AsyncTabCompleteEvent.Completion> filterCompletions(
+            Player player,
+            String buffer,
+            List<AsyncTabCompleteEvent.Completion> completions
+    ) {
+        return CommandUtil.filterSuggestions(
+                configCache.getGroupList(),
+                buffer,
+                completions,
+                AsyncTabCompleteEvent.Completion::suggestion,
+                player::hasPermission
+        );
     }
 
     /**

@@ -2,6 +2,9 @@ package eu.endermite.commandwhitelist.common;
 
 import io.github.thatsmusic99.configurationmaster.api.ConfigFile;
 import io.github.thatsmusic99.configurationmaster.api.ConfigSection;
+import net.kyori.adventure.key.Key;
+import net.kyori.adventure.sound.Sound;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
@@ -9,18 +12,30 @@ import java.util.*;
 
 public class ConfigCache {
 
+    private static final String DEFAULT_COMMAND_DENIED_SOUND_KEY = "entity.villager.no";
+
     private final File configFile;
     private ConfigFile config;
     private final Object logger;
+    private final boolean supportsCommandDeniedMessage;
     private volatile HashMap<String, CWGroup> groupList = new LinkedHashMap<>();
     public String prefix, command_denied, no_permission, no_such_subcommand, config_reloaded, added_to_whitelist,
-            removed_from_whitelist, group_doesnt_exist, subcommand_denied;
-    public MessageType messageType = MessageType.CHAT;
-    public boolean debug = false;
+            removed_from_whitelist, group_doesnt_exist, subcommand_denied, command_denied_sound_key = DEFAULT_COMMAND_DENIED_SOUND_KEY;
+    public volatile MessageType messageType = MessageType.CHAT;
+    public volatile boolean debug = false;
     public volatile boolean hasSubCommands = false;
+    public volatile boolean command_denied_sound_enabled = false;
+    public volatile float command_denied_sound_volume = 1.0f;
+    public volatile float command_denied_sound_pitch = 1.0f;
+    private volatile @Nullable Sound commandDeniedSound = null;
 
     public ConfigCache(File configFile, Object logger) {
+        this(configFile, true, logger);
+    }
+
+    public ConfigCache(File configFile, boolean supportsCommandDeniedMessage, Object logger) {
         this.configFile = configFile;
+        this.supportsCommandDeniedMessage = supportsCommandDeniedMessage;
         this.logger = logger;
 
         try {
@@ -41,7 +56,9 @@ public class ConfigCache {
         }
 
         config.addDefault("messages.prefix", "CommandWhitelist > ");
-        config.addDefault("messages.command_denied", "No such command.");
+        if (supportsCommandDeniedMessage) {
+            config.addDefault("messages.command_denied", "No such command.");
+        }
         config.addDefault("messages.subcommand_denied", "You cannot use this subcommand");
         config.addDefault("messages.no_permission", "<red>You don't have permission to do this.");
         config.addDefault("messages.no_such_subcommand", "<red>No subcommand by that name.");
@@ -52,7 +69,13 @@ public class ConfigCache {
 
         config.addComment("messages", "Messages use MiniMessage formatting (https://docs.adventure.kyori.net/minimessage/format)");
 
-        config.addDefault("message_type", MessageType.CHAT.toString(), "Valid message types are CHAT and ACTIONBAR. Does nothing on velocity.");
+        if (supportsCommandDeniedMessage) {
+            config.addDefault("message_type", MessageType.CHAT.toString(), "Valid message types are CHAT, ACTIONBAR and CHAT_AND_ACTIONBAR.");
+            config.addDefault("command_denied_sound.enabled", false);
+            config.addDefault("command_denied_sound.key", DEFAULT_COMMAND_DENIED_SOUND_KEY);
+            config.addDefault("command_denied_sound.volume", 1.0f);
+            config.addDefault("command_denied_sound.pitch", 1.0f);
+        }
 
         if (config.isNew()) {
             List<String> exampleCommands = new ArrayList<>();
@@ -90,8 +113,8 @@ public class ConfigCache {
         config.addDefault("groups.default", new CWGroup("default", defaultCommands, defaultSubcommands, defaultCustomCommandDeniedMessage).serialize());
 
         prefix = config.getString("messages.prefix");
-        command_denied = config.getString("messages.command_denied");
-        subcommand_denied = config.getString("messages.subcommand_denied");
+        command_denied = config.getString("messages.command_denied", "No such command.");
+        subcommand_denied = config.getString("messages.subcommand_denied", "You cannot use this subcommand");
         no_permission = config.getString("messages.no_permission");
         no_such_subcommand = config.getString("messages.no_such_subcommand");
         config_reloaded = config.getString("messages.config_reloaded");
@@ -99,15 +122,45 @@ public class ConfigCache {
         removed_from_whitelist = config.getString("messages.removed_from_whitelist");
         group_doesnt_exist = config.getString("messages.group_doesnt_exist");
         debug = config.getBoolean("debug", false);
-        try {
-            String chatTypeId = config.getString("message_type");
-            if (chatTypeId == null) {
+        if (supportsCommandDeniedMessage) {
+            try {
+                String chatTypeId = config.getString("message_type");
+                if (chatTypeId == null) {
+                    warn("Invalid message type. Using CHAT.");
+                    messageType = MessageType.CHAT;
+                } else {
+                    messageType = MessageType.valueOf(chatTypeId.toUpperCase(Locale.ROOT));
+                }
+            } catch (IllegalArgumentException e) {
                 warn("Invalid message type. Using CHAT.");
-            } else {
-                messageType = MessageType.valueOf(chatTypeId.toUpperCase(Locale.ENGLISH));
+                messageType = MessageType.CHAT;
             }
-        } catch (IllegalArgumentException e) {
-            warn("Invalid message type. Using CHAT.");
+            command_denied_sound_enabled = config.getBoolean("command_denied_sound.enabled", false);
+            if (command_denied_sound_enabled) {
+                String keyStr = config.getString("command_denied_sound.key", DEFAULT_COMMAND_DENIED_SOUND_KEY);
+                Key soundKey;
+                try {
+                    soundKey = Key.key(keyStr == null ? DEFAULT_COMMAND_DENIED_SOUND_KEY : keyStr.toLowerCase(Locale.ROOT));
+                } catch (Exception e) {
+                    warn("Invalid sound key. Using " + DEFAULT_COMMAND_DENIED_SOUND_KEY);
+                    soundKey = Key.key(DEFAULT_COMMAND_DENIED_SOUND_KEY);
+                }
+                command_denied_sound_key = soundKey.asString();
+                try {
+                    command_denied_sound_volume = config.getFloat("command_denied_sound.volume", 1.0f);
+                    command_denied_sound_pitch = config.getFloat("command_denied_sound.pitch", 1.0f);
+                } catch (Exception e) {
+                    warn("Invalid sound volume/pitch. Using defaults (1.0).");
+                    command_denied_sound_volume = 1.0f;
+                    command_denied_sound_pitch = 1.0f;
+                }
+                commandDeniedSound = Sound.sound(soundKey, Sound.Source.UI, command_denied_sound_volume, command_denied_sound_pitch);
+            } else {
+                commandDeniedSound = null;
+            }
+        } else {
+            command_denied_sound_enabled = false;
+            commandDeniedSound = null;
         }
 
         ConfigSection groupSection = config.getConfigSection("groups");
@@ -183,11 +236,15 @@ public class ConfigCache {
         saveConfig();
     }
 
+    public @Nullable Sound getCommandDeniedSound() {
+        return commandDeniedSound;
+    }
+
     public HashMap<String, CWGroup> getGroupList() {
         return groupList;
     }
 
-    private void warn(String log) {
+    public void warn(String log) {
         if (logger == null) {
             System.out.println("WARNING: "+log);
             return;

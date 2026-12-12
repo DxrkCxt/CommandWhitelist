@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
@@ -34,10 +35,27 @@ public class CommandUtil {
      * @return {@code suggestions} itself if nothing was removed, otherwise a filtered copy
      */
     public static List<String> filterSuggestions(Map<String, CWGroup> groupList, String buffer, List<String> suggestions, Predicate<String> hasPermission) {
+        return filterSuggestions(groupList, buffer, suggestions, Function.identity(), hasPermission);
+    }
+
+    /**
+     * Generic overload of {@link #filterSuggestions(Map, String, List, Predicate)} so Paper's rich
+     * {@code AsyncTabCompleteEvent.Completion} entries can be filtered without stripping tooltips.
+     *
+     * @param textExtractor extracts the suggestion string from each element
+     * @return {@code suggestions} itself if nothing was removed, otherwise a filtered copy
+     */
+    public static <T> List<T> filterSuggestions(
+            Map<String, CWGroup> groupList,
+            String buffer,
+            List<T> suggestions,
+            Function<T, String> textExtractor,
+            Predicate<String> hasPermission
+    ) {
         if (suggestions.isEmpty()) return suggestions;
         String[] bufferTokens = null;
         int typedTokens = 0;
-        List<String> filtered = suggestions;
+        List<T> filtered = suggestions;
         for (Map.Entry<String, CWGroup> group : groupList.entrySet()) {
             List<String[]> groupSubCommands = group.getValue().getSubCommandTokens();
             if (groupSubCommands.isEmpty()) continue;
@@ -49,7 +67,7 @@ public class CommandUtil {
             boolean groupApplies = false;
             for (String[] subTokens : groupSubCommands) {
                 int last = subTokens.length - 1;
-                if (last > typedTokens || !prefixEquals(bufferTokens, subTokens, last) || !containsIgnoreCase(filtered, subTokens[last]))
+                if (last > typedTokens || !prefixEquals(bufferTokens, subTokens, last) || !containsIgnoreCase(filtered, textExtractor, subTokens[last]))
                     continue;
                 if (!groupApplies) {
                     if (!appliesTo(group, hasPermission)) break;
@@ -58,7 +76,37 @@ public class CommandUtil {
                 if (filtered == suggestions)
                     filtered = new ArrayList<>(suggestions);
                 String blocked = subTokens[last];
-                filtered.removeIf(suggestion -> suggestion.equalsIgnoreCase(blocked));
+                filtered.removeIf(item -> textExtractor.apply(item).equalsIgnoreCase(blocked));
+            }
+        }
+        return filtered;
+    }
+
+    /**
+     * Filters root-level command suggestions on Waterfall/Bungee (cursor like {@code "/pl"} with no
+     * space yet, e.g. from legacy 1.12 clients or crafted tab-complete packets). Removes any
+     * suggestion that corresponds to a registered proxy command the player is not allowed to run,
+     * while leaving backend command suggestions untouched.
+     *
+     * @return {@code suggestions} itself if nothing was removed, otherwise a filtered copy
+     */
+    public static List<String> filterProxyRootSuggestions(
+            Map<String, CWGroup> groupList,
+            List<String> suggestions,
+            Predicate<String> isProxyCommand,
+            Predicate<String> hasPermission
+    ) {
+        if (suggestions.isEmpty()) return suggestions;
+        List<String> filtered = suggestions;
+        for (int i = 0; i < suggestions.size(); i++) {
+            String raw = suggestions.get(i);
+            String label = (raw.startsWith("/") ? raw.substring(1) : raw).toLowerCase(Locale.ROOT);
+            if (!label.isEmpty() && isProxyCommand.test(label) && !isCommandAllowed(groupList, label, hasPermission)) {
+                if (filtered == suggestions) {
+                    filtered = new ArrayList<>(suggestions.subList(0, i));
+                }
+            } else if (filtered != suggestions) {
+                filtered.add(raw);
             }
         }
         return filtered;
@@ -232,9 +280,9 @@ public class CommandUtil {
         return !string.isEmpty() && Character.isWhitespace(string.charAt(string.length() - 1));
     }
 
-    private static boolean containsIgnoreCase(List<String> strings, String value) {
-        for (String string : strings) {
-            if (string.equalsIgnoreCase(value))
+    private static <T> boolean containsIgnoreCase(List<T> items, Function<T, String> textExtractor, String value) {
+        for (T item : items) {
+            if (textExtractor.apply(item).equalsIgnoreCase(value))
                 return true;
         }
         return false;

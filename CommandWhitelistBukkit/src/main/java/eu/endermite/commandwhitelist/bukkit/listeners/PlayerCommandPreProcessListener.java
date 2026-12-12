@@ -5,7 +5,9 @@ import eu.endermite.commandwhitelist.common.CWPermission;
 import eu.endermite.commandwhitelist.common.CommandUtil;
 import eu.endermite.commandwhitelist.common.ConfigCache;
 import eu.endermite.commandwhitelist.common.commands.CWCommand;
+import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.platform.bukkit.BukkitAudiences;
+import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -33,21 +35,33 @@ public class PlayerCommandPreProcessListener implements Listener {
                     messageWithoutSlash,
                     config.prefix + CommandWhitelistBukkit.getCommandDeniedMessage(label)
             );
-            switch (config.messageType) {
-                case CHAT:
-                    audiences.player(player).sendMessage(message);
-                    break;
-                case ACTIONBAR:
-                    audiences.player(player).sendActionBar(message);
-                    break;
-            }
+            sendDeniedFeedback(audiences.player(player), config, message);
             return;
         }
 
         if (CommandWhitelistBukkit.isSubCommandBlocked(player, messageWithoutSlash)) {
             event.setCancelled(true);
-            audiences.player(player).sendMessage(CWCommand.miniMessage.deserialize(config.prefix + config.subcommand_denied));
+            Component message = CWCommand.miniMessage.deserialize(config.prefix + config.subcommand_denied);
+            sendDeniedFeedback(audiences.player(player), config, message);
         }
+    }
 
+    private static void sendDeniedFeedback(Audience audience, ConfigCache config, Component message) {
+        switch (config.messageType) {
+            case CHAT:
+                audience.sendMessage(message);
+                break;
+            case ACTIONBAR:
+                audience.sendActionBar(message);
+                break;
+            case CHAT_AND_ACTIONBAR:
+                audience.sendMessage(message);
+                audience.sendActionBar(message);
+                break;
+        }
+        Sound sound = config.getCommandDeniedSound();
+        if (sound != null) {
+            audience.playSound(sound);
+        }
     }
 }

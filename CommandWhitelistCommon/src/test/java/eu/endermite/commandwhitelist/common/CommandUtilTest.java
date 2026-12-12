@@ -1,7 +1,10 @@
 package eu.endermite.commandwhitelist.common;
 
+import eu.endermite.commandwhitelist.common.commands.CWCommand;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -347,5 +350,96 @@ class CommandUtilTest {
         groups.put("admin", new CWGroup("admin", List.of("ban"), List.of(), ""));
         assertEquals(Set.of("spawn", "warp"), CommandUtil.getAllowedCommands(groups, permission -> false));
         assertEquals(Set.of("spawn", "warp", "fly"), CommandUtil.getAllowedCommands(groups, vip.getPermission()::equals));
+    }
+
+    // --- filterSuggestions generic overload (preserves rich completion objects/tooltips) ---
+
+    @Test
+    void filterSuggestionsGenericPreservesWrapperObjects() {
+        record RichCompletion(String text, String tooltip) {}
+        List<RichCompletion> input = List.of(
+                new RichCompletion("vip", "VIP warp"),
+                new RichCompletion("home", "Home warp")
+        );
+        Map<String, CWGroup> groups = new LinkedHashMap<>();
+        groups.put("default", new CWGroup("default", List.of(), List.of("warp vip"), ""));
+
+        List<RichCompletion> filtered = CommandUtil.filterSuggestions(groups, "/warp ", input, RichCompletion::text, p -> false);
+        assertEquals(1, filtered.size());
+        assertSame(input.get(1), filtered.get(0));
+        assertEquals("Home warp", filtered.get(0).tooltip());
+
+        // Allocation-free when nothing is removed
+        assertSame(input, CommandUtil.filterSuggestions(groups, "/other ", input, RichCompletion::text, p -> false));
+    }
+
+    // --- filterProxyRootSuggestions: prevents 1.12 / crafted root tab-complete leak ---
+
+    @Test
+    void filterProxyRootSuggestionsDropsUnwhitelistedProxyCommandsOnly() {
+        Map<String, CWGroup> groups = new LinkedHashMap<>();
+        groups.put("default", new CWGroup("default", List.of("hub", "login"), List.of(), ""));
+        Set<String> proxyCommands = Set.of("hub", "login", "bungee", "alert", "server");
+
+        List<String> suggestions = List.of("/hub", "/bungee", "/ALERT", "/spawn", "server");
+        List<String> filtered = CommandUtil.filterProxyRootSuggestions(
+                groups, suggestions, proxyCommands::contains, permission -> false);
+        // /hub allowed, /spawn is a backend command (kept), /bungee /ALERT server are blocked proxy commands
+        assertEquals(List.of("/hub", "/spawn"), filtered);
+
+        // Allocation-free when nothing needs removal
+        List<String> safe = List.of("/hub", "/login", "/spawn");
+        assertSame(safe, CommandUtil.filterProxyRootSuggestions(groups, safe, proxyCommands::contains, p -> false));
+    }
+
+    // --- CWCommand.commandSuggestions: preserves namespaced entries for /cw add ---
+
+    @Test
+    void addSuggestionsPreserveNamespacedCommands(@TempDir Path dir) {
+        ConfigCache config = new ConfigCache(dir.resolve("config.yml").toFile(), true, null);
+        List<String> suggestions = CWCommand.commandSuggestions(
+                config,
+                List.of("warp", "essentials:warp", "minecraft:help"),
+                new String[]{"add", "default", "essentials:"},
+                true,
+                true,
+                CWCommand.ImplementationType.BUKKIT
+        );
+        assertEquals(List.of("essentials:warp"), suggestions);
+    }
+
+    // --- ConfigCache: CHAT_AND_ACTIONBAR, prebuilt Sound, Velocity supportsCommandDeniedMessage=false ---
+
+    @Test
+    void configCacheSupportsChatAndActionbarAndSound(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("config.yml");
+        java.nio.file.Files.writeString(file, """
+                message_type: CHAT_AND_ACTIONBAR
+                command_denied_sound:
+                  enabled: true
+                  key: entity.villager.no
+                  volume: 0.75
+                  pitch: 1.25
+                groups:
+                  default:
+                    commands:
+                      - help
+                    subcommands: []
+                """);
+        ConfigCache cache = new ConfigCache(file.toFile(), true, null);
+        assertEquals(MessageType.CHAT_AND_ACTIONBAR, cache.messageType);
+        assertTrue(cache.command_denied_sound_enabled);
+        assertEquals("minecraft:entity.villager.no", cache.command_denied_sound_key);
+        assertEquals(0.75f, cache.command_denied_sound_volume);
+        assertEquals(1.25f, cache.command_denied_sound_pitch);
+        assertEquals("minecraft:entity.villager.no", cache.getCommandDeniedSound().name().asString());
+    }
+
+    @Test
+    void configCacheSkipsDeniedMessageValidationOnVelocity(@TempDir Path dir) {
+        ConfigCache cache = new ConfigCache(dir.resolve("velocity.yml").toFile(), false, null);
+        assertEquals(MessageType.CHAT, cache.messageType);
+        assertFalse(cache.command_denied_sound_enabled);
+        assertNull(cache.getCommandDeniedSound());
     }
 }

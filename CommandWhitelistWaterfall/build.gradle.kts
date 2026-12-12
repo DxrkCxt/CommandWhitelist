@@ -8,7 +8,7 @@ dependencies {
     compileOnly("io.github.waterfallmc:waterfall-api:1.21-R0.1-SNAPSHOT")
 
     implementation(project(":CommandWhitelistCommon"))
-    implementation("net.kyori:adventure-platform-bungeecord:4.4.0")
+    implementation("net.kyori:adventure-platform-bungeecord:4.4.1")
     implementation("net.kyori:adventure-text-minimessage:4.23.0")
     implementation("org.bstats:bstats-bungeecord:3.0.2")
 }

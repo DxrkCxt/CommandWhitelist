@@ -123,11 +123,6 @@ public class CWCommand {
                     for (String cmd : serverCommands) {
                         if (cmd.startsWith("/"))
                             cmd = cmd.substring(1);
-                        if (cmd.contains(":")) {
-                            String[] cmdSplit = cmd.split(":");
-                            if (cmdSplit.length < 2) continue;
-                            cmd = cmdSplit[1];
-                        }
                         String lowerCmd = cmd.toLowerCase(Locale.ROOT);
                         if (group.getCommands().contains(lowerCmd)) continue;
                         if (lowerCmd.startsWith(addPrefix))
